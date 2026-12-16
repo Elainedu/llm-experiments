@@ -11,7 +11,7 @@ and (where applicable) Gradio demo.
 
 | # | Folder | Task | Base Model | Method | Dataset |
 |---|---|---|---|---|---|
-| 01 | `01-dialog-finetuning-50k/` | Multi-turn dialog | `Langboat/bloom-389m-zh` | Full SFT | YeungNLP 50K |
+| 01 | `01-dialog-finetuning-50k/` | Multi-turn dialog | `Langboat/bloom-389m-zh` | Full SFT | belle_dialog_50k |
 | 02 | `02-dialog-multi-epoch/` | Multi-turn dialog | BLOOM (3 checkpoints) | Full SFT × 2/3/5+5 epochs | YeungNLP simplified Chinese |
 | 03 | `03-pretrained-bloomz-demo/` | Interactive chat baseline | `YeungNLP/bloomz-396m-zh` | *No fine-tune* — pretrained baseline only | — |
 | 04 | `04-qlora-dialog-100k/` | Multi-turn dialog | `YeungNLP/bloom-1b1-zh` | QLoRA (4-bit NF4 + LoRA r=8) | BELLE 100K |
