@@ -4,6 +4,9 @@
 Chinese dialogue corpus, with two Gradio front-ends for the resulting
 adapter and merged model.
 
+> **Note:** the folder is named "100k" after the source corpus, but the
+> tokenised training split actually used contains **48,085** rows.
+
 ---
 
 ## Table of Contents
@@ -28,13 +31,15 @@ adapter and merged model.
 ## What This Does
 
 This project applies **QLoRA** (Dettmers et al. 2023) to fine-tune a
-Chinese-optimised BLOOM model (`YeungNLP/bloom-1b1-zh`) on ~100 000
-Human/Assistant conversation pairs.
+Chinese-optimised BLOOM model (`YeungNLP/bloomz-396m-zh`) on ~48 000
+Human/Assistant conversation pairs (48,085 training rows).
 
 QLoRA quantises the frozen base to 4-bit **NF4** via `bitsandbytes`, then
-inserts **LoRA** low-rank adapters (r = 8) into the attention projection
-(`query_key_value`) — so only ~6–7 % of the model's parameters are
-trainable and the whole training loop fits into ~10 GB of VRAM.
+inserts **LoRA** low-rank adapters (r = 64, alpha = 16) into all linear
+projections (`query_key_value`, `dense`, `dense_h_to_4h`, `dense_4h_to_h`)
+— so only ~6.7 % of the model's parameters are trainable
+(25,165,824 / 374,731,776), and the 4-bit base model occupies only
+~0.32 GB of memory.
 
 Two Gradio front-ends are provided:
 
@@ -51,9 +56,9 @@ Two Gradio front-ends are provided:
 
 | Field    | Value                    |
 | -------- | ------------------------ |
-| Model id | `YeungNLP/bloom-1b1-zh`  |
+| Model id | `YeungNLP/bloomz-396m-zh` |
 | Family   | BLOOM, Chinese-optimised |
-| Params   | ~1.1 B                   |
+| Params   | ~396 M                   |
 
 **Dataset**
 
@@ -87,9 +92,10 @@ Method: **QLoRA** (4-bit NF4 base + trainable LoRA adapter).
 
 ```python
 lora_config = {
-    "r": 8,
-    "lora_alpha": 32,
-    "target_modules": ["query_key_value"],
+    "r": 64,
+    "lora_alpha": 16,
+    # find_all_linear_names(model) ->
+    "target_modules": ["query_key_value", "dense", "dense_h_to_4h", "dense_4h_to_h"],
     "lora_dropout": 0.05,
     "bias": "none",
     "task_type": "CAUSAL_LM",
@@ -111,17 +117,12 @@ bnb_config = {
 | Best-step checkpoint | step 640                                 |
 | Trainable params     | ~25 M (~6.7 % of 396 M-scale model)      |
 | Compute dtype        | fp16                                     |
-| GPU tested           | NVIDIA T4 (~10 GB), also DGX-1           |
-| Wall time            | ~2–3 h on a single T4                    |
+| Total steps          | 668 (LR 2e-4)                            |
+| Wall time            | ~3 h 57 m                                |
 | Final loss           | ~0.77                                    |
 
-VRAM comparison:
-
-| Method              | VRAM required | Training speed |
-| ------------------- | ------------- | -------------- |
-| Full fine-tuning    | ~40 GB        | Fast           |
-| **QLoRA (this)**    | ~10 GB        | Medium         |
-| LoRA (8-bit)        | ~15 GB        | Faster         |
+Memory: the 4-bit NF4 base model occupies ~0.32 GB (measured with
+`model.get_memory_footprint()` in the training notebook).
 
 ---
 
@@ -143,9 +144,9 @@ VRAM comparison:
                    ▼
    ┌─────────────────────────────────────────────────────┐
    │  Notebook 01: QLoRA fine-tune                       │
-   │  - YeungNLP/bloom-1b1-zh loaded 4-bit (NF4)         │
-   │  - LoRA on query_key_value (r=8, alpha=32)          │
-   │  - 1 epoch, fp16 compute, ~10 GB VRAM               │
+   │  - YeungNLP/bloomz-396m-zh loaded 4-bit (NF4)       │
+   │  - LoRA on all linear layers (r=64, alpha=16)       │
+   │  - 1 epoch, fp16 compute, LR 2e-4                   │
    └───────────────┬─────────────────────────────────────┘
                    │  best step 640
                    ▼
@@ -197,7 +198,7 @@ qlora-dialog-100k/
 
 | File | Purpose |
 | ---- | ------- |
-| `app_qlora_chat.py` | **v1 Gradio UI.** Loads `YeungNLP/bloom-1b1-zh` in 4-bit via `BitsAndBytesConfig(nf4, double-quant, fp16 compute)`, attaches the LoRA adapter under `my-lora-model-1epoch-YeungNLP/` with `PeftModel.from_pretrained`, then `merge_and_unload()`. Custom queue-based streamer, `StoppingCriteria` on EOS, OpenCC s2t/t2s conversion. |
+| `app_qlora_chat.py` | **v1 Gradio UI.** Loads `YeungNLP/bloomz-396m-zh` in 4-bit via `BitsAndBytesConfig(nf4, double-quant, fp16 compute)`, attaches the LoRA adapter under `my-lora-model-1epoch-YeungNLP/` with `PeftModel.from_pretrained`, then `merge_and_unload()`. Custom queue-based streamer, `StoppingCriteria` on EOS, OpenCC s2t/t2s conversion. |
 | `app_merged_chat.py` | **v2 Gradio UI.** Loads the merged checkpoint under `my-lora-merged-model-steps640-YeungNLP/` via plain `AutoModelForCausalLM` — no `bitsandbytes`. Uses `TextIteratorStreamer` + background `Thread` for token streaming. |
 | `demo.py` | Documentation-heavy CLI script explaining QLoRA/LoRA design; runs a minimal generation loop for smoke-testing. |
 | `notebooks/01-qlora-finetune-bloomz.ipynb` | QLoRA training notebook — dataset loading, tokenisation, `BitsAndBytesConfig`, `LoraConfig`, `Trainer` loop; writes the adapter to `my-lora-model-1epoch-YeungNLP/`. |
@@ -249,7 +250,7 @@ in each launcher (edit these if you moved the folders):
 
 ```python
 # app_qlora_chat.py
-base_model    = "YeungNLP/bloom-1b1-zh"
+base_model    = "YeungNLP/bloomz-396m-zh"
 adapter_path  = "my-lora-model-1epoch-YeungNLP"
 
 # app_merged_chat.py
@@ -296,7 +297,7 @@ without `bitsandbytes`.
 python app_qlora_chat.py
 ```
 
-Loads `YeungNLP/bloom-1b1-zh` in 4-bit and attaches the LoRA adapter.
+Loads `YeungNLP/bloomz-396m-zh` in 4-bit and attaches the LoRA adapter.
 Needs `bitsandbytes` + CUDA.
 
 ### v2 — Merged model
@@ -354,7 +355,7 @@ these folders are missing after cloning, obtain them as follows:
 | `my-lora-model-1epoch-YeungNLP/`             | ~97 MB  | Run `notebooks/01-qlora-finetune-bloomz.ipynb`. |
 | `my-lora-merged-model-steps640-YeungNLP/`    | ~667 MB | Run `notebooks/02-merge-lora-weights.ipynb` (after 01). |
 | `train_dataset/data_train/` + `data_val/`    | ~358 MB | Download BELLE 100K from Hugging Face and tokenise via notebook 01. See <https://huggingface.co/datasets/BelleGroup/train_1M_CN> and <https://huggingface.co/datasets/YeungNLP/firefly-train-1.1M>. |
-| `YeungNLP/bloom-1b1-zh` base weights         | ~2.2 GB | Pulled automatically by `transformers` / `peft` on first run. |
+| `YeungNLP/bloomz-396m-zh` base weights       | — | Pulled automatically by `transformers` / `peft` on first run. |
 
 ---
 
@@ -368,7 +369,7 @@ these folders are missing after cloning, obtain them as follows:
   Language Model.** arXiv:2211.05100. <https://arxiv.org/abs/2211.05100>
 - Hugging Face **PEFT**: <https://huggingface.co/docs/peft>
 - **bitsandbytes**: <https://github.com/TimDettmers/bitsandbytes>
-- Base model: <https://huggingface.co/YeungNLP/bloom-1b1-zh>
+- Base model: <https://huggingface.co/YeungNLP/bloomz-396m-zh>
 - BELLE dataset: <https://huggingface.co/BelleGroup>
 
 ---
